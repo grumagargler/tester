@@ -8,6 +8,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -23,6 +24,7 @@ using namespace std::chrono_literals;
 
 constexpr auto protocolVersion = "2025-11-25";
 constexpr auto waitTimeoutEnv = "TESTER_MCP_WAIT_TIMEOUT_SECONDS";
+constexpr auto runnerPath = "/opt/1cv8/common/1cestart";
 
 std::string getenvOr ( const char* name, const std::string& fallback ) {
 	const auto value = std::getenv ( name );
@@ -266,7 +268,7 @@ bool responseErrorContains ( const json& response, const std::string& text ) {
 class RunnerFixture {
 public:
 	RunnerFixture ()
-			: process ( "/opt/1cv8/common/1cestart",
+			: process ( runnerPath,
 									{ "/IBName", "Tester, MCP testing", "/N", "Administrator",
 										"/TESTMANAGER" } ) {
 	}
@@ -280,18 +282,68 @@ public:
 		}
 	}
 
+	void connect () {
+		const auto host = getenvOr ( "TESTER_MCP_HOST", "localhost" );
+		const auto port = getenvIntOr ( "TESTER_MCP_PORT", 8080 );
+		client = std::make_unique<MCPClient> ( waitForMCPServer ( host, port ) );
+	}
+
 	ChildProcess process;
 	std::unique_ptr<MCPClient> client;
 };
 }
 
 TEST_SUITE ( "mcp_runner" ) {
+	TEST_CASE ( "execute_script reports sync errors and accepts the next call" ) {
+		if ( !std::filesystem::exists ( runnerPath ) ) {
+			MESSAGE ( "Skipping MCP Runner integration test: 1cestart is missing" );
+			return;
+		}
+
+		const auto script = scriptPath ( "McpSyncError.bsl" );
+		const auto properties = scriptPath ( "McpSyncError.json" );
+		REQUIRE_FALSE ( std::filesystem::exists ( script ) );
+		REQUIRE_FALSE ( std::filesystem::exists ( properties ) );
+		struct Cleanup {
+			std::filesystem::path script, properties;
+			~Cleanup () {
+				std::error_code ignored;
+				std::filesystem::remove ( properties, ignored );
+				std::filesystem::remove ( script, ignored );
+			}
+		} cleanup { script, properties };
+
+		// Seed the invalid properties before the folder watcher starts.
+		std::ofstream ( script ) << "return \"sync recovered\";\n";
+		std::ofstream ( properties ) << "[]";
+		REQUIRE ( std::filesystem::file_size ( script ) > 0 );
+		REQUIRE ( std::filesystem::file_size ( properties ) == 2 );
+
+		RunnerFixture fixture;
+		fixture.connect ();
+		const auto reply = fixture.client->executeScript ( script );
+		REQUIRE ( std::filesystem::remove ( properties ) );
+		const auto failure = structuredContent ( reply );
+		const auto error = failure.at ( "error" ).get<std::string> ();
+		CHECK ( reply.at ( "result" ).at ( "isError" ) == true );
+		CHECK ( failure.at ( "success" ) == false );
+		CHECK_FALSE ( failure.contains ( "script_return_value" ) );
+		CHECK ( error.find ( "McpSyncError.json" ) != std::string::npos );
+		CHECK ( error.find ( "Tree" ) != std::string::npos );
+		CHECK ( reply.at ( "result" ).at ( "content" ).at ( 0 ).at ( "text" ) == error );
+
+		const auto idle = structuredContent ( fixture.client->runnerStatus () );
+		CHECK ( idle.at ( "status" ) == "idle" );
+		const auto retry =
+				structuredContent ( fixture.client->executeScript ( script ) );
+		CHECK ( retry.at ( "success" ) == true );
+		CHECK ( retry.at ( "script_return_value" ) == "sync recovered" );
+	}
+
 	TEST_CASE (
 			"runner_status reports busy and consumes completed script result" ) {
-		const auto runner = std::filesystem::path ( "/opt/1cv8/common/1cestart" );
-		if ( !std::filesystem::exists ( runner ) ) {
-			MESSAGE ( "Skipping MCP Runner integration test: " << runner
-																												 << " does not exist" );
+		if ( !std::filesystem::exists ( runnerPath ) ) {
+			MESSAGE ( "Skipping MCP Runner integration test: 1cestart is missing" );
 			return;
 		}
 
@@ -303,10 +355,7 @@ TEST_SUITE ( "mcp_runner" ) {
 		setenv ( waitTimeoutEnv, "2", 1 );
 		RunnerFixture fixture;
 		std::this_thread::sleep_for ( 3s );
-		const auto host = getenvOr ( "TESTER_MCP_HOST", "localhost" );
-		const auto port = getenvIntOr ( "TESTER_MCP_PORT", 8080 );
-		fixture.client =
-				std::make_unique<MCPClient> ( waitForMCPServer ( host, port ) );
+		fixture.connect ();
 
 		const auto first = fixture.client->executeScript ( waitingScript );
 		REQUIRE ( responseErrorContains ( first, "runner_status" ) );

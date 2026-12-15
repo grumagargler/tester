@@ -747,8 +747,7 @@ procedure FetchChanges () export
 		try
 			changes = folder.Value.Lib.GetChanges ();
 		except
-			Message ( folder.Value.Lib.Problem () );
-			continue;
+			raise folder.Value.Lib.Problem ();
 		endtry;
 		data = WatcherSrv.ExtractIDs ( changes, folder.Key );
 		for each file in data.Changes.File do

@@ -18,7 +18,7 @@ procedure Init () export
 
 endprocedure
 
-procedure Proceed ( Request ) export
+async procedure Proceed ( Request ) export
 	
 	requestID = undefined;
 	toolName = "";
@@ -31,10 +31,10 @@ procedure Proceed ( Request ) export
 	endtry;
 	if ( toolName = Enum.MCPExecuteScript () ) then
 		try
-			RepositoryFiles.Sync ( new CallbackDescription ( "RunScenario", ThisObject, params ) );
+			await RepositoryFiles.SyncAsync ();
+			runScenario ( params );
 		except
-			sendProtocolError ( requestID,
-				ErrorProcessing.BriefErrorDescription ( ErrorInfo () ), -32601 );
+			sendToolError ( requestID, ErrorProcessing.BriefErrorDescription ( ErrorInfo () ) );
 		endtry;
 	else
 		sendProtocolError ( requestID, Output.WrongCommand ( new Structure ( "Tool, List",
@@ -144,7 +144,7 @@ function toolList ()
 
 endfunction
 
-procedure RunScenario ( Result, Params ) export
+procedure runScenario ( Params )
 	
 	Watcher.FetchChanges ();
 	requestID = Params.id;
