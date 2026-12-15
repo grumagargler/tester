@@ -88,7 +88,6 @@ var PathSeparator export;
 var MCPD export;
 var MCPRequestProcessing export;
 var LastScenarioReturn export;
-var RepositoryFilesSynchingCallback export;
 var LastActiveWindowControls export;
 var LatestSeparatorsInfo export;
 var CachedControlTooltips export;

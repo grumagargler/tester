@@ -139,24 +139,29 @@ function FileToName ( File ) export
 endfunction
 
 &atclient
-procedure Sync ( Callback = undefined ) export
-	
-	MCPCall = Callback <> undefined;
-	nothingToSync = FoldersWatchdog = undefined or FoldersWatchdog.Count () = 0;
-	if ( nothingToSync )  then
-		if ( MCPCall ) then
-			RunCallback ( Callback );
-		endif;
-	else
-		RepositoryFilesSynchingCallback = Callback;
-		startSyncing ();
+async procedure Sync ( Callback = undefined ) export
+
+	result = await SyncAsync ();
+	if ( result <> undefined ) then
+		Output.ScenariosProcessedNotification ( result );
 	endif;
-	
+	if ( Callback <> undefined ) then
+		RunCallback ( Callback );
+	endif;
+
 endprocedure
 
 &atclient
-procedure startSyncing ()
-	
-	GetForm ( "DataProcessor.Unload.Form", new Structure ( "Silent", true ) ).Proceed ();
-	
-endprocedure
+async function SyncAsync () export
+
+	if ( FoldersWatchdog = undefined or FoldersWatchdog.Count () = 0 ) then
+		return undefined;
+	endif;
+	params = new Structure ( "Silent", true );
+	unloadForm = GetForm ( "DataProcessor.Unload.Form", params );
+	result = await unloadForm.Proceed ();
+	loadForm = GetForm ( "DataProcessor.Load.Form", params );
+	await loadForm.Proceed ();
+	return result;
+
+endfunction

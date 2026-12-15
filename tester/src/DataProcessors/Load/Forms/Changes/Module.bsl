@@ -6,26 +6,10 @@ var Tree;
 var CurrentApplication;
 &atserver
 var CurrentData;
-&atclient
-var ScenarioIndex;
-&atclient
-var LastScenario;
 &atserver
 var CommonApplication;
 &atclient
 var ScenariosSet;
-&atclient
-var CurrentData;
-&atclient
-var FilesContent;
-&atclient
-var FilesList;
-&atclient
-var CurrentFile;
-&atclient
-var FileIndex;
-&atclient
-var LastFile;
 &atclient
 var RenewList;
 &atserver
@@ -350,35 +334,41 @@ procedure setPresentation ( Row )
 		
 endprocedure 
 
-&atclient
-procedure OnOpen ( Cancel )
-
-	if ( Parameters.Silent ) then
-		Cancel = true;
-		runLoading ();
-	endif;
-
-endprocedure
-
 // *****************************************
 // *********** Group Form
 
 &atclient
-procedure Load ( Command )
-	
-	runLoading ();
+async procedure Load ( Command )
+
+	await Proceed ();
 
 endprocedure
 
 &atclient
-procedure runLoading ()
+async function Proceed () export
 
 	prepareScenarios ();
-	prepareCounters ();
 	initProgress ();
-	startLoading ();
-	
-endprocedure
+	RenewList = new Array ();
+	for each row in ScenariosSet do
+		ProgressBar = ProgressBar + 1;
+		RefreshDataRepresentation ( Items.ProgressBar );
+		content = await readFiles ( row );
+		remove = not row.Found and not row.New;
+		application = row.Application;
+		isCommon = row.Extensions = "" and ( application.IsEmpty () or not remove );
+		parent = row.GetParent ().Scenario;
+		row.Scenario = updateScenario ( application, isCommon, parent, row.Path, content,
+			row.Type, remove, row.UTC, row.File );
+		RenewList.Add ( row.Scenario );
+	enddo;
+	if ( Parameters.Silent ) then
+		broadcastChanges ();
+	else
+		showInfo ();
+	endif;
+
+endfunction
 
 &atclient
 procedure prepareScenarios ()
@@ -404,100 +394,34 @@ procedure fillScenarios ( Rows )
 endprocedure 
 
 &atclient
-procedure prepareCounters ()
-	
-	ScenarioIndex = -1;
-	LastScenario = ScenariosSet.UBound ();
-	RenewList = new Array ();
-	
-endprocedure 
-
-&atclient
 procedure initProgress ()
-	
+
 	ProgressBar = 0;
-	Items.ProgressBar.MaxValue = 1 + LastScenario;
+	Items.ProgressBar.MaxValue = ScenariosSet.Count ();
 	Items.ProgressBar.ShowPercent = true;
-	
-endprocedure 
+
+endprocedure
 
 &atclient
-procedure startLoading ()
-	
-	ScenarioIndex = ScenarioIndex + 1;
-	ProgressBar = ProgressBar + 1;
-	RefreshDataRepresentation ( Items.ProgressBar );
-	if ( ScenarioIndex > LastScenario ) then
-		if ( Parameters.Silent ) then
-			broadcastChanges ();
-			if ( RepositoryFilesSynchingCallback <> undefined ) then
-				RunCallback ( RepositoryFilesSynchingCallback );
-				RepositoryFilesSynchingCallback = undefined;
+async function readFiles ( Row )
+
+	content = new Map ();
+	for each ext in StrSplit ( Row.Extensions, ";", false ) do
+		file = Row.File + ext;
+		if ( ext = RepositoryFiles.MXLFile () ) then
+			storedFile = await PutFileToServerAsync ( , , , file, UUID );
+			if ( storedFile <> undefined ) then
+				content [ ext ] = storedFile.Address;
 			endif;
 		else
-			showInfo ();
+			doc = new TextDocument ();
+			await doc.ReadAsync ( file, TextEncoding.UTF8 );
+			content [ ext ] = doc.GetText ();
 		endif;
-		return;
-	endif; 
-	CurrentData = ScenariosSet [ ScenarioIndex ];
-	FilesContent = new Map ();
-	FilesList = filesList ();
-	FileIndex = -1;
-	LastFile = FilesList.UBound ();
-	loadFiles ();
-	
-endprocedure 
+	enddo;
+	return content;
 
-&atclient
-function filesList ()
-	
-	list = new Array ();
-	for each ext in StrSplit ( CurrentData.Extensions, ";", false ) do
-		list.Add ( new Structure ( "Name, Extension", CurrentData.File, ext ) );
-	enddo; 
-	return list;
-	
-endfunction 
-
-&atclient
-procedure loadFiles ()
-	
-	FileIndex = FileIndex + 1;
-	if ( FileIndex > LastFile ) then
-		remove = not CurrentData.Found and not CurrentData.New;
-		application = CurrentData.Application;
-		if ( CurrentData.Extensions = "" ) then
-			isCommon = application.IsEmpty () or not remove;
-		else
-			isCommon = false;
-		endif;
-		parent = CurrentData.GetParent ().Scenario;
-		CurrentData.Scenario = updateScenario ( application, isCommon, parent, CurrentData.Path, FilesContent,
-			CurrentData.Type, remove, CurrentData.UTC, CurrentData.File );
-		RenewList.Add ( CurrentData.Scenario );
-		startLoading ();
-		return;
-	endif; 
-	CurrentFile = FilesList [ FileIndex ];
-	file = CurrentFile.Name + CurrentFile.Extension;
-	if ( CurrentFile.Extension = RepositoryFiles.MXLFile () ) then
-		BeginPutFile ( new NotifyDescription ( "PutMXL", ThisObject ), , file, false, UUID );
-	else
-		doc = new TextDocument ();
-		doc.BeginReading ( new NotifyDescription ( "ReadingComplete", ThisObject, doc ), file, TextEncoding.UTF8 );
-	endif; 
-	
-endprocedure 
-
-&atclient
-procedure PutMXL ( Result, Address, File, Params ) export
-	
-	if ( Result ) then
-		FilesContent [ CurrentFile.Extension ] = Address;
-	endif; 
-	loadFiles ();
-	
-endprocedure 
+endfunction
 
 &atclient
 procedure broadcastChanges ()
@@ -510,7 +434,7 @@ endprocedure
 &atclient
 procedure showInfo ()
 	
-	Output.ScenariosProcessed ( ThisObject, , new Structure ( "Counter", Format ( LastScenario + 1, "NZ=; NG=" ) ) );
+	Output.ScenariosProcessed ( ThisObject, , new Structure ( "Counter", Format ( ScenariosSet.Count (), "NZ=; NG=" ) ) );
 	
 endprocedure 
 
@@ -519,14 +443,6 @@ procedure ScenariosProcessed ( Params ) export
 	
 	broadcastChanges ();
 	Close ( true );
-	
-endprocedure 
-
-&atclient
-procedure ReadingComplete ( Document ) export
-	
-	FilesContent [ CurrentFile.Extension ] = Document.GetText ();
-	loadFiles ();
 	
 endprocedure 
 

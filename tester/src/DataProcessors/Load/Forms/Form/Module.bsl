@@ -1,29 +1,5 @@
 &atclient
 var TableRow export;
-&atclient
-var ApplicationIndex;
-&atclient
-var ApplicationLastIndex;
-&atclient
-var FilesIndex;
-&atclient
-var FilesLastIndex;
-&atclient
-var FilesArray;
-&atclient
-var CurrentFile;
-&atclient
-var CurrentExtension;
-&atclient
-var CurrentObjectName;
-&atclient
-var ChangedRepositories;
-&atclient
-var ChangedScenarios;
-&atclient
-var PathBegins;
-&atclient
-var FolderSuffix;
 
 // *****************************************
 // *********** Form events
@@ -58,38 +34,25 @@ procedure loadRepositories ()
 endprocedure 
 
 &atclient
-procedure Proceed () export
-	
-	prepareForm ();
+async function Proceed () export
+
 	if ( MCPRequestProcessing = true and not CheckFilling () ) then
 		raise Output.LoadingFilesCheckFillingError ();
 	endif;
-	startLoading ();
-	
-endprocedure
+	changes = await findChanges ();
+	params = new Structure ( "Changes, Silent", changes, true );
+	changesForm = GetForm ( "DataProcessor.Load.Form.Changes", params, ThisObject );
+	await changesForm.Proceed ();
+
+endfunction
 
 &atclient
 procedure OnOpen ( Cancel )
-	
-	prepareForm ();
 
-endprocedure
-
-&atclient
-procedure prepareForm ()
-	
-	setConstants ();
 	RepositoryForm.SetFocus ( ThisObject );
 	LocalFiles.Prepare ();
-	
-endprocedure
 
-&atclient
-procedure setConstants ()
-	
-	FolderSuffix = RepositoryFiles.FolderSuffix ();
-	
-endprocedure 
+endprocedure
 
 &atserver
 procedure FillCheckProcessingAtServer ( Cancel, CheckedAttributes )
@@ -107,61 +70,16 @@ endprocedure
 // *********** Group Form
 
 &atclient
-procedure Load ( Command )
-	
+async procedure Load ( Command )
+
 	if ( CheckFilling () ) then
-		startLoading ();
-	endif; 
-		
-endprocedure
-
-&atclient
-procedure startLoading ()
-
-	init ();
-	loadApplications ();
+		changes = await findChanges ();
+		OpenForm ( "DataProcessor.Load.Form.Changes",
+			new Structure ( "Changes, Silent", changes, Parameters.Silent ), ThisObject, , , ,
+			new NotifyDescription ( "AfterApplyingChanges", ThisObject ) );
+	endif;
 
 endprocedure
-
-&atclient
-procedure init ()
-	
-	ApplicationIndex = -1;
-	ApplicationLastIndex = Object.Repositories.Count () - 1;
-	ChangedRepositories = new Array ();
-	
-endprocedure 
-
-&atclient
-procedure loadApplications ()
-	
-	ApplicationIndex = ApplicationIndex + 1;
-	if ( ApplicationIndex > ApplicationLastIndex ) then
-		openChanges ();
-		return;
-	endif; 
-	repo = Object.Repositories [ ApplicationIndex ];
-	folder = repo.Folder;
-	if ( repo.Use ) then
-		ChangedScenarios = new Array ();
-		PathBegins = StrLen ( folder ) + 2;
-		ChangedRepositories.Add ( new Structure ( "Application, Changes", repo.Application, ChangedScenarios ) );
-	else
-		loadApplications ();
-		return;
-	endif; 
-	BeginFindingFiles ( new NotifyDescription ( "FindingFiles", ThisObject ), folder, "*.*", true );
-	
-endprocedure 
-
-&atclient
-procedure openChanges ()
-	
-	OpenForm ( "DataProcessor.Load.Form.Changes",
-		new Structure ( "Changes, Silent", ChangedRepositories, Parameters.Silent ), ThisObject, , , ,
-		new NotifyDescription ( "AfterApplyingChanges", ThisObject ) );
-	
-endprocedure 
 
 &atclient
 procedure AfterApplyingChanges ( Result, Params ) export
@@ -174,63 +92,42 @@ procedure AfterApplyingChanges ( Result, Params ) export
 endprocedure 
 
 &atclient
-procedure FindingFiles ( Files, Params ) export
-	
-	FilesIndex = -1;
-	FilesLastIndex = Files.Count () - 1;
-	FilesArray = Files;
-	loadFiles ();
-	
-endprocedure 
+async function findChanges ()
 
-&atclient
-procedure loadFiles ()
-	
-	while ( true ) do
-		FilesIndex = FilesIndex + 1;
-		if ( FilesIndex > FilesLastIndex ) then
-			loadApplications ();
-			return;
-		endif; 
-		CurrentFile = FilesArray [ FilesIndex ];
-		CurrentExtension = CurrentFile.Extension;
-		CurrentObjectName = RepositoryFiles.FileToName ( CurrentFile.Name );
-		if ( validFile () ) then
-			CurrentFile.BeginGettingModificationUniversalTime ( new NotifyDescription ( "GettingModificationUniversalTime", ThisObject ) );
-			return;
-		endif; 
+	repositories = new Array ();
+	for each repo in Object.Repositories do
+		if ( not repo.Use ) then
+			continue;
+		endif;
+		changes = new Array ();
+		pathBegins = StrLen ( repo.Folder ) + 2;
+		files = await FindFilesAsync ( repo.Folder, "*.*", true );
+		for each file in files do
+			if ( not validFile ( file.Extension ) ) then
+				continue;
+			endif;
+			p = new Structure ();
+			p.Insert ( "Path", RepositoryFiles.FileToPath ( file.FullName, pathBegins ) );
+			p.Insert ( "File", FileSystem.GetBaseName ( file.FullName ) );
+			p.Insert ( "Extension", file.Extension );
+			utc = await file.GetModificationUniversalTimeAsync ();
+			p.Insert ( "UTC", utc );
+			changes.Add ( p );
+		enddo;
+		repositories.Add ( new Structure ( "Application, Changes", repo.Application, changes ) );
 	enddo;
-	
-endprocedure 
+	return repositories;
+
+endfunction
 
 &atclient
-function validFile ()
-	
-	return CurrentExtension = RepositoryFiles.BSLFile ()
-	or CurrentExtension = RepositoryFiles.MXLFile ()
-	or CurrentExtension = RepositoryFiles.JSONFile ();
-	
-endfunction 
+function validFile ( Extension )
 
-&atclient
-procedure GettingModificationUniversalTime ( Time, Params ) export
-	
-	enrollChanges ( Time );
-	loadFiles ();
-	
-endprocedure 
+	return Extension = RepositoryFiles.BSLFile ()
+		or Extension = RepositoryFiles.MXLFile ()
+		or Extension = RepositoryFiles.JSONFile ();
 
-&atclient
-procedure enrollChanges ( UTC )
-	
-	p = new Structure ();
-	p.Insert ( "Path", RepositoryFiles.FileToPath ( CurrentFile.FullName, PathBegins ) );
-	p.Insert ( "File", FileSystem.GetBaseName ( CurrentFile.FullName ) );
-	p.Insert ( "Extension", CurrentExtension );
-	p.Insert ( "UTC", UTC );
-	ChangedScenarios.Add ( p );
-	
-endprocedure 
+endfunction
 
 // *****************************************
 // *********** Table Repositories

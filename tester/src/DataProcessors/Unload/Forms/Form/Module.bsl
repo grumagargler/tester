@@ -23,12 +23,6 @@ var MXLExtension;
 &atclient
 var JSONExtension;
 &atclient
-var ContinueUnloading;
-&atclient
-var CurrentIndex;
-&atclient
-var LastIndex;
-&atclient
 var Roots;
 
 // *****************************************
@@ -86,25 +80,18 @@ function silentMode ( Parameters )
 endfunction
 
 &atclient
-procedure Proceed () export
-	
-	prepareForm ();
+async function Proceed () export
+
+	setConstants ();
 	if ( not CheckFilling () ) then
 		raise Output.UnloadingFilesCheckFillingError ();
 	endif;
-	startUnloading ();
+	return await startUnloading ();
 
-endprocedure
+endfunction
 
 &atclient
 procedure OnOpen ( Cancel )
-	
-	prepareForm ();
-
-endprocedure
-
-&atclient
-procedure prepareForm ()
 
 	setConstants ();
 	RepositoryForm.SetFocus ( ThisObject );
@@ -123,16 +110,24 @@ procedure setConstants ()
 endprocedure 
 
 &atclient
-procedure startUnloading ()
-	
+async function startUnloading ()
+
 	prepareScenarios ();
-	prepareCounters ();
+	initProgress ();
 	getRoots ();
-	toggleWatching ( false );
-	createSystemFolders ();
-	unloadScenarios ();
-	
-endprocedure
+	try
+		toggleWatching ( false );
+		await createSystemFolders ();
+		await unloadScenarios ();
+	except
+		toggleWatching ( true );
+		raise;
+	endtry;
+	toggleWatching ( true );
+	deleteRecords ();
+	return new Structure ( "Counter", Format ( ScenariosCounter, "NZ=; NG=" ) );
+
+endfunction
 
 &atserver
 procedure prepareScenarios ()
@@ -341,23 +336,13 @@ procedure addScenario ()
 endprocedure 
 
 &atclient
-procedure prepareCounters ()
-	
-	CurrentIndex = -1;
-	LastIndex = ChangedScenarios.Count () - 1;
-	initProgress ();
-	ContinueUnloading = new NotifyDescription ( "ContinueUnloading", ThisObject );
-	
-endprocedure 
-
-&atclient
 procedure initProgress ()
-	
+
 	ProgressBar = 0;
-	Items.ProgressBar.MaxValue = 1 + LastIndex;
+	Items.ProgressBar.MaxValue = ChangedScenarios.Count ();
 	Items.ProgressBar.ShowPercent = true;
-	
-endprocedure 
+
+endprocedure
 
 &atclient
 procedure getRoots ()
@@ -392,62 +377,37 @@ procedure toggleWatching ( On )
 endprocedure
 
 &atclient
-procedure createSystemFolders ()
-	
-	stub = new NotifyDescription ( "Stub", ThisObject );
+async function createSystemFolders ()
+
+	if ( FoldersWatchdog = undefined ) then
+		return undefined;
+	endif;
 	for each root in Roots do
-		if ( FoldersWatchdog [ root.Key ].Mapped ) then
-			BeginCreatingDirectory ( stub, root.Value + slash + TesterSystemFolder );
+		entry = FoldersWatchdog [ root.Key ];
+		if ( entry <> undefined and entry.Mapped ) then
+			await CreateDirectoryAsync ( root.Value + Slash + TesterSystemFolder );
 		endif;
 	enddo;
-	
-endprocedure
+
+endfunction
 
 &atclient
-procedure Stub ( Result, Params ) export
-	
-	//@skip-warning
-	noerrors = true;
-	
-endprocedure
+async function unloadScenarios ()
 
-&atclient
-procedure ContinueUnloading ( Result ) export
-	
-	unloadScenarios ();
-	
-endprocedure 
-
-&atclient
-procedure unloadScenarios ()
-	
-	CurrentIndex = CurrentIndex + 1;
-	ProgressBar = ProgressBar + 1;
-	RefreshDataRepresentation ( Items.ProgressBar );
-	if ( CurrentIndex > LastIndex ) then
-		toggleWatching ( true );
-		deleteRecords ();
-		showInfo ();
-		if ( silentMode ( Parameters ) ) then
-			GetForm ( "DataProcessor.Load.Form", new Structure ( "Silent", true ) ).Proceed ();
+	for each row in ChangedScenarios do
+		ProgressBar = ProgressBar + 1;
+		RefreshDataRepresentation ( Items.ProgressBar );
+		root = Roots [ row.Application ];
+		if ( row.Delete = "" ) then
+			data = scenarioData ( row.Scenario );
+			await writeScenario ( root, data );
+		else
+			victim = root + Slash + row.Delete;
+			await DeleteFilesAsync ( FileSystem.GetParent ( victim ), FileSystem.GetFileName ( victim ) );
 		endif;
-		return;
-	endif; 
-	row = ChangedScenarios [ CurrentIndex ];
-	root = Roots [ row.Application ];
-	if ( row.Delete = "" ) then
-		data = scenarioData ( row.Scenario );
-		p = new Structure ( "Root, Data, BaseName", root, data );
-		p.BaseName = getBaseName ( p );
-		createFolder ( p );
-	else
-		victim = row.Delete;
-		BeginDeletingFiles ( ContinueUnloading,
-			root + Slash + FileSystem.GetParent ( victim ),
-			FileSystem.GetFileName ( victim ) );
-	endif; 
-	
-endprocedure 
+	enddo;
+
+endfunction
 
 &atserver
 procedure deleteRecords ()
@@ -471,18 +431,6 @@ procedure commitRemoving ()
 		r.ID = record.ID;
 		r.Delete ();
 	enddo; 
-	
-endprocedure 
-
-&atclient
-procedure showInfo ()
-	
-	p = new Structure ( "Counter", Format ( ScenariosCounter, "NZ=; NG=" ) );
-	if ( silentMode ( Parameters ) ) then
-		Output.ScenariosProcessedNotification ( p );
-	else
-		Output.ScenariosProcessed ( ThisObject, , p );
-	endif;
 	
 endprocedure 
 
@@ -537,125 +485,37 @@ function serializeAreas ( Scenario )
 endfunction 
 
 &atclient
-function getBaseName ( Params )
-	
-	data = Params.Data;
-	path = data.Path;
-	file = Params.Root + Slash + StrReplace ( path, ".", Slash );
-	if ( data.Tree ) then
-		dirname = Mid ( path, 1 + StrFind ( path, ".", SearchDirection.FromEnd ) ) + FolderSuffix;
-		file = file + Slash + dirname;
+async function writeScenario ( Root, Data )
+
+	baseName = Root + Slash + StrReplace ( Data.Path, ".", Slash );
+	if ( Data.Tree ) then
+		dirname = Mid ( Data.Path, 1 + StrFind ( Data.Path, ".", SearchDirection.FromEnd ) ) + FolderSuffix;
+		baseName = baseName + Slash + dirname;
 	endif;
-	return file;
-	
-endfunction 
-
-&atclient
-procedure createFolder ( Params )
-	
-	data = Params.Data;
-	path = data.Path;
-	if ( data.Tree ) then
-		folder = Params.Root + Slash + StrReplace ( path, ".", Slash );
+	await CreateDirectoryAsync ( FileSystem.GetParent ( baseName ) );
+	await writeTextFile ( baseName + RepositoryFiles.BSLFile (), Data.Script, Data.Changed );
+	await writeTextFile ( baseName + JSONExtension, Data.Properties, Data.Changed );
+	path = baseName + MXLExtension;
+	if ( Data.Spreadsheet ) then
+		await Data.Template.WriteAsync ( path );
+		file = new File ( path );
+		await file.SetModificationUniversalTimeAsync ( Data.Changed );
 	else
-		folder = Left ( path, StrFind ( path, ".", SearchDirection.FromEnd ) - 1 );
-		folder = Params.Root + Slash + StrReplace ( folder, ".", Slash );
-	endif; 
-	BeginCreatingDirectory ( new NotifyDescription ( "CreatingDirectory", ThisObject, Params ), folder );
+		await DeleteFilesAsync ( path );
+	endif;
 
-endprocedure 
+endfunction
 
 &atclient
-procedure CreatingDirectory ( Folder, Params ) export
-	
-	createScript ( Params );
-	
-endprocedure 
+async function writeTextFile ( Path, Text, Changed )
 
-&atclient
-procedure createScript ( Params )
-	
-	#if ( ThinClient or ThickClientManagedApplication ) then
-		data = Params.Data;
-		file = Params.BaseName + RepositoryFiles.BSLFile ();
-		p = new Structure ( "File, Params", file, Params );
-		doc = new TextDocument ();
-		doc.SetText ( data.Script );
-		doc.BeginWriting ( new NotifyDescription ( "ScriptCreated", ThisObject, p ), file, , Chars.LF );
-	#endif
-		
-endprocedure 
+	doc = new TextDocument ();
+	doc.SetText ( Text );
+	await doc.WriteAsync ( Path, , Chars.LF );
+	file = new File ( Path );
+	await file.SetModificationUniversalTimeAsync ( Changed );
 
-&atclient
-procedure ScriptCreated ( Result, Params ) export
-	
-	p = Params.Params;
-	callback = new NotifyDescription ( "ScriptTimeChanged", ThisObject, p );
-	file = new File ( Params.File );
-	file.BeginSettingModificationUniversalTime ( callback, p.Data.Changed );
-
-endprocedure 
-
-&atclient
-procedure ScriptTimeChanged ( Params ) export
-	
-	createPropeties ( Params );
-	
-endprocedure
-
-&atclient
-procedure createPropeties ( Params )
-	
-	#if ( ThinClient or ThickClientManagedApplication ) then
-		data = Params.Data;
-		file = Params.BaseName + JSONExtension;
-		p = new Structure ( "File, Params", file, Params );
-		doc = new TextDocument ();
-		doc.SetText ( data.Properties );
-		doc.BeginWriting ( new NotifyDescription ( "PropertiesCreated", ThisObject, p ), file, , Chars.LF );
-	#endif
-		
-endprocedure 
-
-&atclient
-procedure PropertiesCreated ( Result, Params ) export
-	
-	p = Params.Params;
-	callback = new NotifyDescription ( "PropertiesTimeChanged", ThisObject, p );
-	file = new File ( Params.File );
-	file.BeginSettingModificationUniversalTime ( callback, p.Data.Changed );
-
-endprocedure
-
-&atclient
-procedure PropertiesTimeChanged ( Params ) export
-	
-	createSpreadsheet ( Params );
-	
-endprocedure 
-
-&atclient
-procedure createSpreadsheet ( Params )
-	
-	file = Params.BaseName + MXLExtension;
-	data = Params.Data;
-	if ( data.Spreadsheet ) then
-		data.Template.Write ( file );
-		modifyFile ( file, data.Changed );
-		unloadScenarios ();
-	else
-		BeginDeletingFiles ( ContinueUnloading, file );
-	endif; 
-		
-endprocedure 
-
-&atclient
-procedure modifyFile ( File, Date )
-	
-	file = new File ( File );
-	file.SetModificationUniversalTime ( Date );
-	
-endprocedure 
+endfunction
 
 &atserver
 procedure FillCheckProcessingAtServer ( Cancel, CheckedAttributes )
@@ -673,10 +533,11 @@ endprocedure
 // *********** Group Form
 
 &atclient
-procedure Unload ( Command )
-	
+async procedure Unload ( Command )
+
 	if ( CheckFilling () ) then
-		startUnloading ();
+		result = await startUnloading ();
+		Output.ScenariosProcessed ( ThisObject, , result );
 	endif;
 
 endprocedure
