@@ -129,11 +129,12 @@ procedure OnStart ()
 		Exchange.RereadData ();
 		return;
 	endif;
+	loadParameters ();
 	init ();
 	Environment.DisplayCaption ();
 	openScenario ();
 	startAgent ();
-	applyParameters ();
+	AttachIdleHandler ( "delayedScenarioRun", 0.5, true );
 	
 endprocedure
 
@@ -142,6 +143,18 @@ function defingeExchange ()
 	return ( StrFind ( LaunchParameter, "READ_EXCHANGE_DATA" ) > 0 );
 	
 endfunction
+
+procedure loadParameters ()
+	
+	LaunchParameters = new Map ();
+	ПараметрыЗапуска = LaunchParameters;
+	if ( LaunchParameter = "" ) then
+		return;
+	endif; 
+	LaunchParameters = Conversion.ParametersToMap ( LaunchParameter );
+	ПараметрыЗапуска = LaunchParameters;
+	
+endprocedure 
 
 procedure init ()
 
@@ -264,19 +277,6 @@ procedure agentListener () export
 	AgentRunner.Serve ();	
 	
 endprocedure
-
-procedure applyParameters ()
-	
-	LaunchParameters = new Map ();
-	ПараметрыЗапуска = LaunchParameters;
-	if ( LaunchParameter = "" ) then
-		return;
-	endif; 
-	LaunchParameters = Conversion.ParametersToMap ( LaunchParameter );
-	ПараметрыЗапуска = LaunchParameters;
-	AttachIdleHandler ( "delayedScenarioRun", 0.5, true );
-	
-endprocedure 
 
 procedure delayedScenarioRun () export
 	

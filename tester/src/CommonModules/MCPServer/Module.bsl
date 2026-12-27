@@ -2,7 +2,7 @@
 
 procedure Init () export
 
-	settings = MCPServerSrv.Settings ();
+	settings = MCPServerSrv.Settings ( LaunchParameters [ "MCP" ] );
 	if ( settings = undefined ) then
 		return;
 	elsif ( not settings.EditScenarios ) then
@@ -19,7 +19,7 @@ procedure Init () export
 endprocedure
 
 async procedure Proceed ( Request ) export
-	
+
 	requestID = undefined;
 	toolName = "";
 	try
@@ -40,7 +40,7 @@ async procedure Proceed ( Request ) export
 		sendProtocolError ( requestID, Output.WrongCommand ( new Structure ( "Tool, List",
 			toolName, toolList () ) ), -32601 );
 	endif;
-	
+
 endprocedure
 
 function prepareParams ( Request, RequestID, ToolName )
@@ -63,7 +63,7 @@ procedure sendProtocolError ( RequestID, Message, Code )
 	error = new Structure ( "code, message", Code, Message );
 	reply = new Structure ( "id, error", ? ( RequestID = undefined, "<absent>", RequestID ), error );
 	sendReply ( reply );
-	
+
 endprocedure
 
 procedure sendToolError ( RequestID, Message, ExtraContent = undefined )
@@ -88,7 +88,7 @@ procedure sendToolResult ( RequestID, Content, IsError = false )
 		result.Insert ( "isError", true );
 	endif;
 	sendReply ( new Structure ( "id, result", RequestID, result ) );
-	
+
 endprocedure
 
 procedure sendReply ( Reply )
@@ -99,7 +99,7 @@ procedure sendReply ( Reply )
 	except
 		Message ( MCPD.Problem () );
 	endtry
-	
+
 endprocedure
 
 function buildResultContent ( StructuredContent, IsError )
@@ -145,7 +145,7 @@ function toolList ()
 endfunction
 
 procedure runScenario ( Params )
-	
+
 	Watcher.FetchChanges ();
 	requestID = Params.id;
 	LastScenarioReturn = undefined;
@@ -209,7 +209,7 @@ function hasRuntimeErrors ( Messages )
 endfunction
 
 function findScenario ( RequestID, File )
-	
+
 	if ( FileSystem.Extension ( File ) <> RepositoryFiles.BSLFile () ) then
 		sendToolError ( RequestID, Output.WrongScenarioExtension (
 			new Structure ( "Path", File ) ), new Structure ( "script_path", File ) );

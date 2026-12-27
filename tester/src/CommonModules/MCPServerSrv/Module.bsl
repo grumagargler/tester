@@ -1,6 +1,6 @@
-function Settings () export
+function Settings ( val MCP ) export
 
-	address = Constants.MCPServer.Get ();
+	address = ? ( MCP = undefined, Constants.MCPServer.Get (), MCP );
 	parts = StrSplit ( address, ":" );
 	if ( parts.Count () = 2 ) then
 		return new Structure ( "Address, Port, EditScenarios",
