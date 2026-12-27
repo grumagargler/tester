@@ -1,1 +1,3 @@
 /addons/
+/.venv-docs/
+/.update-website.lock

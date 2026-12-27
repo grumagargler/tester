@@ -1,0 +1,5 @@
+# MkDocs and the extensions and plugins used in doc/mkdocs.yml.
+mkdocs==1.6.1
+markdown-checklist==0.4.4
+mdx-include==1.4.2
+mkdocs-video==1.5.0
