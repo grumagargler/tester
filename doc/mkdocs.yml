@@ -24,6 +24,7 @@ nav:
 - Хронограф: chrono.md
 - Разветвленная разработка, git: git.md
 - Visual Studio Code: vscode.md
+- MCP-сервер: mcp.md
 - AI-агенты и MCP: ai.md
 - Виртуальный пользователь: virtualuser.md
 - Механизм заданий: jobs.md
