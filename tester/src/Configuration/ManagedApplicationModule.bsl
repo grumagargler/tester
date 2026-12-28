@@ -298,7 +298,7 @@ procedure delayedScenarioRun () export
 			Environment.ChangeApplication ( application );
 		endif; 
 	endif; 
-	if ( scenario <> undefined ) then
+	if ( ValueIsFilled ( scenario ) ) then
 		Test.Exec ( scenario, application );
 	endif;
 	
