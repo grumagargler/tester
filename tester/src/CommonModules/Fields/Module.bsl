@@ -1463,10 +1463,14 @@ procedure tableElement ( Control, Element, Context )
 		endif;
 		Element.Insert ( "CurrentColumn", info );
 	endif;
-	if ( Control.CurrentModeIsEdit () ) then
+	try
+		currentModeIsEdit = Control.CurrentModeIsEdit ();
+	except
+		currentModeIsEdit = false;
+	endtry;
+	if ( currentModeIsEdit ) then
 		Element.Insert ( "TableRowIsEditingNow", true );
 	endif;
-
 	clientControls = Context.ClientControls;
 	if ( clientControls = undefined
 		or not clientControls.Property ( Control.Name, table ) ) then
